@@ -3170,24 +3170,36 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
             match row_prepaints.iter_mut().rev().find(|p| p.row == span.row) {
                 Some(prepainted) => {
                     let range = &prepainted.range;
-                    let inserted = &window.next_frame.hitboxes
-                        [range.start.hitboxes_index..range.end.hitboxes_index];
-                    let mut hitboxes = inserted.to_vec();
-                    if prepainted.masks.len() == hitboxes.len() {
-                        for (hitbox, mask) in hitboxes.iter_mut().zip(&prepainted.masks) {
-                            hitbox.content_mask = *mask;
-                        }
+                    if range.end.hitboxes_index > window.next_frame.hitboxes.len() {
+                        let end = frame.prepaint_range.end.clone();
+                        (
+                            end.clone()..end,
+                            Vec::new(),
+                            Vec::new(),
+                            Vec::new(),
+                            Rc::from([]),
+                            Vec::new(),
+                        )
                     } else {
-                        debug_assert!(false, "a hitbox inserted by a row went unnoted");
+                        let inserted = &window.next_frame.hitboxes
+                            [range.start.hitboxes_index..range.end.hitboxes_index];
+                        let mut hitboxes = inserted.to_vec();
+                        if prepainted.masks.len() == hitboxes.len() {
+                            for (hitbox, mask) in hitboxes.iter_mut().zip(&prepainted.masks) {
+                                hitbox.content_mask = *mask;
+                            }
+                        } else {
+                            debug_assert!(false, "a hitbox inserted by a row went unnoted");
+                        }
+                        (
+                            range.clone(),
+                            hitboxes,
+                            mem::take(&mut prepainted.layout_keys),
+                            mem::take(&mut prepainted.layout_states),
+                            prepainted.entities.clone(),
+                            mem::take(&mut prepainted.writes),
+                        )
                     }
-                    (
-                        range.clone(),
-                        hitboxes,
-                        mem::take(&mut prepainted.layout_keys),
-                        mem::take(&mut prepainted.layout_states),
-                        prepainted.entities.clone(),
-                        mem::take(&mut prepainted.writes),
-                    )
                 }
                 None => {
                     debug_assert!(
