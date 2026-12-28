@@ -40,7 +40,7 @@
 
 use crate::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, ElementId, EntityId, GlobalElementId,
-    Hitbox, HitboxId, PaintIndex, PathHash, Pixels, Point, PrepaintStateIndex, Rgba, ScaledPixels,
+    Hitbox, HitboxId, LineLayoutIndex, PaintIndex, PathHash, Pixels, Point, PrepaintStateIndex, Rgba, ScaledPixels,
     Scene, Size, TextStyle, Window,
     fast::{
         dependencies::{DependencyRecording, RenderDependencies, StateVersion},
