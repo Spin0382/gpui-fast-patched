@@ -69,7 +69,7 @@ use std::{
 };
 
 /// Whether virtual lists get scroll layers.
-pub(crate) const LIST_LAYERS: bool = true;
+pub(crate) const LIST_LAYERS: bool = false;
 
 /// Whether a virtual list may use its layer this frame: layers are active,
 /// and accessibility is not, as a list's layer holds rows its viewport
