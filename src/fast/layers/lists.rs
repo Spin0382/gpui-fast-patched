@@ -69,7 +69,7 @@ use std::{
 };
 
 /// Whether virtual lists get scroll layers.
-pub(crate) const LIST_LAYERS: bool = false;
+pub(crate) const LIST_LAYERS: bool = true;
 
 /// Whether a virtual list may use its layer this frame: layers are active,
 /// and accessibility is not, as a list's layer holds rows its viewport
@@ -2187,6 +2187,81 @@ pub(crate) fn scrolled_to_end(state: &crate::StateInner) -> Option<bool> {
     }
     let scroll_top = state.scroll_top(&state.logical_scroll_top());
     Some(scroll_top >= scroll_max)
+}
+
+/// Clamps prepaint ranges recorded before a rolled-back splice to the frame's
+/// actual lengths, so a stale range can't index past the frame's records.
+pub(crate) fn clamp_stale_ranges(
+    window: &mut Window,
+    line_layout: &LineLayoutIndex,
+    a11y: usize,
+) {
+    let hitboxes = window.next_frame.hitboxes.len();
+    let tooltips = window.next_frame.tooltip_requests.len();
+    let deferred = window.next_frame.deferred_draws.len();
+    let nodes = window.next_frame.dispatch_tree.len();
+    let states = window.next_frame.accessed_element_states.len();
+    let clamp = |range: &mut Range<PrepaintStateIndex>| {
+        let mut fix = |index: &mut PrepaintStateIndex| {
+            index.hitboxes_index = index.hitboxes_index.min(hitboxes);
+            index.tooltips_index = index.tooltips_index.min(tooltips);
+            index.deferred_draws_index = index.deferred_draws_index.min(deferred);
+            index.dispatch_tree_index = index.dispatch_tree_index.min(nodes);
+            index.accessed_element_states_index = index.accessed_element_states_index.min(states);
+            index.fast_a11y_index = index.fast_a11y_index.min(a11y);
+            if index.line_layout_index.font_generation == line_layout.font_generation {
+                index.line_layout_index.lines_index =
+                    index.line_layout_index.lines_index.min(line_layout.lines_index);
+                index.line_layout_index.wrapped_lines_index = index
+                    .line_layout_index
+                    .wrapped_lines_index
+                    .min(line_layout.wrapped_lines_index);
+            }
+        };
+        fix(&mut range.start);
+        fix(&mut range.end);
+        range.start.hitboxes_index = range.start.hitboxes_index.min(range.end.hitboxes_index);
+        range.start.tooltips_index = range.start.tooltips_index.min(range.end.tooltips_index);
+        range.start.deferred_draws_index = range
+            .start
+            .deferred_draws_index
+            .min(range.end.deferred_draws_index);
+        range.start.dispatch_tree_index = range
+            .start
+            .dispatch_tree_index
+            .min(range.end.dispatch_tree_index);
+        range.start.accessed_element_states_index = range
+            .start
+            .accessed_element_states_index
+            .min(range.end.accessed_element_states_index);
+        range.start.fast_a11y_index = range.start.fast_a11y_index.min(range.end.fast_a11y_index);
+        if range.start.line_layout_index.font_generation == range.end.line_layout_index.font_generation {
+            range.start.line_layout_index.lines_index = range
+                .start
+                .line_layout_index
+                .lines_index
+                .min(range.end.line_layout_index.lines_index);
+            range.start.line_layout_index.wrapped_lines_index = range
+                .start
+                .line_layout_index
+                .wrapped_lines_index
+                .min(range.end.line_layout_index.wrapped_lines_index);
+        }
+    };
+    for record in &mut window.next_frame.retained.records {
+        clamp(&mut record.prepaint_range);
+    }
+    for layer in window.fast_layers.layers.values_mut() {
+        for row in layer.rows.rows.values_mut() {
+            clamp(&mut row.prepaint);
+        }
+        if let Some(frame) = layer.rows.frame.as_mut() {
+            clamp(&mut frame.prepaint_range);
+            for prepaint in &mut frame.row_prepaints {
+                clamp(&mut prepaint.range);
+            }
+        }
+    }
 }
 
 /// Whether a `list`, whose state `version` counts changes of, laying out the

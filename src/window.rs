@@ -4398,9 +4398,12 @@ impl Window {
 
         self.layout_engine.as_mut().unwrap().clear();
         crate::fast::layout_key::WindowLayout::end_frame(&mut self.fast_layout);
+        let line_layout = self.text_system.layout_index();
+        let a11y_index = crate::fast::a11y::ops_index(self);
         self.text_system().finish_frame();
         crate::fast::global_id::GlobalIdCache::finish_frame(&mut self.global_ids);
         crate::fast::retained::finish_retained_frame(self);
+        crate::fast::layers::lists::clamp_stale_ranges(self, &line_layout, a11y_index);
         self.next_frame.finish(&mut self.rendered_frame);
 
         self.invalidator.set_phase(DrawPhase::Focus);
