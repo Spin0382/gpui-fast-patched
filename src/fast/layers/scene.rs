@@ -365,7 +365,8 @@ pub(super) fn insert_clipped(
                 let mut sprite = *sprite;
                 sprite.bounds = bounds;
                 sprite.content_mask.bounds = clip(sprite.content_mask.bounds);
-                scene.insert_layer_text(sprite, bounds, sprite.content_mask.bounds);
+                let clipped = bounds.intersect(&sprite.content_mask.bounds);
+                scene.insert_placed_primitive(Primitive::MonochromeSprite(sprite), clipped);
             }
         }
         Primitive::SubpixelSprite(sprite)
@@ -375,11 +376,30 @@ pub(super) fn insert_clipped(
                 let mut sprite = *sprite;
                 sprite.bounds = bounds;
                 sprite.content_mask.bounds = clip(sprite.content_mask.bounds);
-                scene.insert_layer_text(sprite, bounds, sprite.content_mask.bounds);
+                let clipped = bounds.intersect(&sprite.content_mask.bounds);
+                scene.insert_placed_primitive(Primitive::SubpixelSprite(sprite), clipped);
             }
         }
-        Primitive::PolychromeSprite(p) if visible(p.bounds).is_none() => {}
-        Primitive::Underline(p) if visible(p.bounds).is_none() => {}
+        Primitive::PolychromeSprite(sprite) => {
+            let Some(bounds) = visible(sprite.bounds) else {
+                return;
+            };
+            let mut sprite = *sprite;
+            sprite.bounds = bounds;
+            sprite.content_mask.bounds = clip(sprite.content_mask.bounds);
+            let clipped = bounds.intersect(&sprite.content_mask.bounds);
+            scene.insert_placed_primitive(Primitive::PolychromeSprite(sprite), clipped);
+        }
+        Primitive::Underline(underline) => {
+            let Some(bounds) = visible(underline.bounds) else {
+                return;
+            };
+            let mut underline = *underline;
+            underline.bounds = bounds;
+            underline.content_mask.bounds = clip(underline.content_mask.bounds);
+            let clipped = bounds.intersect(&underline.content_mask.bounds);
+            scene.insert_placed_primitive(Primitive::Underline(underline), clipped);
+        }
         _ => {
             let mut moved = primitive.clone();
             move_with_clip(&mut moved, delta, Some(viewports));

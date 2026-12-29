@@ -235,8 +235,18 @@ impl Scene {
     }
 
     /// Returns whether the primitive was kept, rather than clipped away.
-    fn try_insert_primitive(&mut self, mut primitive: Primitive) -> bool {
+    fn try_insert_primitive(&mut self, primitive: Primitive) -> bool {
         let clipped_bounds = primitive.clipped_bounds();
+        self.try_insert_primitive_at(primitive, clipped_bounds)
+    }
+
+    /// [`Self::try_insert_primitive`] with the primitive's clipped bounds
+    /// worked out already.
+    pub(crate) fn try_insert_primitive_at(
+        &mut self,
+        mut primitive: Primitive,
+        clipped_bounds: Bounds<ScaledPixels>,
+    ) -> bool {
         if clipped_bounds.is_empty() {
             return false;
         }
@@ -249,7 +259,15 @@ impl Scene {
             );
             // fast: the painted primitive keeps its draw order too (fast::layers reads it).
             crate::fast::scene::set_draw_order(&mut primitive, order);
-            self.push_primitive(primitive.clone(), order);
+            match &primitive {
+                Primitive::Shadow(shadow) => self.shadows.push(*shadow),
+                Primitive::Quad(quad) => self.quads.push(*quad),
+                Primitive::Underline(underline) => self.underlines.push(*underline),
+                Primitive::MonochromeSprite(sprite) => self.monochrome_sprites.push(*sprite),
+                Primitive::SubpixelSprite(sprite) => self.subpixel_sprites.push(*sprite),
+                Primitive::PolychromeSprite(sprite) => self.polychrome_sprites.push(*sprite),
+                _ => self.push_primitive(primitive.clone(), order),
+            }
         }
         self.paint_operations
             .push(PaintOperation::Primitive(primitive));

@@ -46,33 +46,59 @@ pub(super) fn push_layer_primitives(scene: &mut Scene, layer: Layer, order: supe
     for range in layer.primitives {
         let mut start = range.start;
         while start < range.end {
-            let len = scene.paint_operations[start..range.end]
-                .iter()
-                .take_while(|op| {
-                    matches!(
-                        op,
-                        PaintOperation::Primitive(Primitive::MonochromeSprite(_))
-                    )
-                })
-                .count();
-            if len == 0 {
-                crate::fast::scene::push_layer_primitive(scene, start, order);
-                start += 1;
-                continue;
+            match &scene.paint_operations[start] {
+                PaintOperation::Primitive(Primitive::MonochromeSprite(_)) => {
+                    let len = scene.paint_operations[start..range.end]
+                        .iter()
+                        .take_while(|op| {
+                            matches!(
+                                op,
+                                PaintOperation::Primitive(Primitive::MonochromeSprite(_))
+                            )
+                        })
+                        .count();
+                    scene.monochrome_sprites.extend(
+                        scene.paint_operations[start..start + len]
+                            .iter_mut()
+                            .map(|op| {
+                                let PaintOperation::Primitive(Primitive::MonochromeSprite(sprite)) =
+                                    op
+                                else {
+                                    unreachable!()
+                                };
+                                sprite.order = order;
+                                *sprite
+                            }),
+                    );
+                    start += len;
+                }
+                PaintOperation::Primitive(Primitive::SubpixelSprite(_)) => {
+                    let len = scene.paint_operations[start..range.end]
+                        .iter()
+                        .take_while(|op| {
+                            matches!(op, PaintOperation::Primitive(Primitive::SubpixelSprite(_)))
+                        })
+                        .count();
+                    scene.subpixel_sprites.extend(
+                        scene.paint_operations[start..start + len]
+                            .iter_mut()
+                            .map(|op| {
+                                let PaintOperation::Primitive(Primitive::SubpixelSprite(sprite)) =
+                                    op
+                                else {
+                                    unreachable!()
+                                };
+                                sprite.order = order;
+                                *sprite
+                            }),
+                    );
+                    start += len;
+                }
+                _ => {
+                    crate::fast::scene::push_layer_primitive(scene, start, order);
+                    start += 1;
+                }
             }
-            scene.monochrome_sprites.extend(
-                scene.paint_operations[start..start + len]
-                    .iter_mut()
-                    .map(|op| {
-                        let PaintOperation::Primitive(Primitive::MonochromeSprite(sprite)) = op
-                        else {
-                            unreachable!()
-                        };
-                        sprite.order = order;
-                        *sprite
-                    }),
-            );
-            start += len;
         }
     }
 }
@@ -172,11 +198,25 @@ impl Scene {
                 Primitive::MonochromeSprite(_) | Primitive::SubpixelSprite(_)
             ) && primitive.transformation() == super::TransformationMatrix::unit()
         );
+        self.insert_placed_primitive(primitive, clipped);
+    }
+
+    /// Inserts `primitive`, whose clipped bounds are `clipped`, into the
+    /// layer being painted or the scene.
+    #[inline]
+    pub(crate) fn insert_placed_primitive(
+        &mut self,
+        primitive: Primitive,
+        clipped: Bounds<ScaledPixels>,
+    ) {
+        if clipped.is_empty() {
+            return;
+        }
         if record(self, primitive.kind(), clipped) {
             self.paint_operations
                 .push(PaintOperation::Primitive(primitive));
         } else {
-            self.try_insert_primitive(primitive);
+            self.try_insert_primitive_at(primitive, clipped);
         }
     }
 }

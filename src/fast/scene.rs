@@ -898,6 +898,22 @@ pub(crate) fn push_layer_primitive(scene: &mut Scene, index: usize, order: DrawO
             sprite.order = order;
             scene.subpixel_sprites.push(*sprite);
         }
+        Primitive::PolychromeSprite(sprite) => {
+            sprite.order = order;
+            scene.polychrome_sprites.push(*sprite);
+        }
+        Primitive::Quad(quad) => {
+            quad.order = order;
+            scene.quads.push(*quad);
+        }
+        Primitive::Underline(underline) => {
+            underline.order = order;
+            scene.underlines.push(*underline);
+        }
+        Primitive::Shadow(shadow) => {
+            shadow.order = order;
+            scene.shadows.push(*shadow);
+        }
         _ => {
             set_draw_order(primitive, order);
             let primitive = primitive.clone();
