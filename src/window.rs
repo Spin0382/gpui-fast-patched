@@ -759,6 +759,16 @@ type FrameCallback = Box<dyn FnOnce(&mut Window, &mut App)>;
 pub(crate) type AnyMouseListener =
     Box<dyn FnMut(&dyn Any, DispatchPhase, &mut Window, &mut App) + 'static>;
 
+/// A mouse listener registered for the frame: the type of event it hears, so
+/// dispatch skips it for the others without calling it, and whether it only
+/// hears events while the window has captured mouse events (see
+/// [`Window::capture_mouse_events`]).
+pub(crate) struct MouseListener {
+    pub(crate) event_type: TypeId,
+    pub(crate) exclusive: bool,
+    pub(crate) listener: AnyMouseListener,
+}
+
 #[derive(Clone)]
 pub(crate) struct CursorStyleRequest {
     pub(crate) hitbox_id: Option<HitboxId>,
@@ -1070,7 +1080,7 @@ pub(crate) struct Frame {
     pub(crate) window_active: bool,
     pub(crate) element_states: FxHashMap<(GlobalElementId, TypeId), ElementStateBox>,
     pub(crate) accessed_element_states: Vec<(GlobalElementId, TypeId)>,
-    pub(crate) mouse_listeners: Vec<Option<AnyMouseListener>>,
+    pub(crate) mouse_listeners: Vec<Option<MouseListener>>,
     pub(crate) dispatch_tree: DispatchTree,
     pub(crate) scene: Scene,
     pub(crate) fast_composition_starts: crate::fast::composition::SurfaceStarts,
@@ -1661,6 +1671,10 @@ pub struct Window {
     /// The hitbox that has captured the pointer, if any.
     /// While captured, mouse events route to this hitbox regardless of hit testing.
     pub(crate) captured_hitbox: Option<HitboxId>,
+    /// Whether mouse moves and button releases go only to the listeners
+    /// registered with [`Window::on_captured_mouse_event`], without hit
+    /// testing them, as while a scrollbar's thumb is dragged.
+    pub(crate) mouse_events_captured: bool,
     #[cfg(any(feature = "inspector", debug_assertions))]
     pub(crate) inspector: Option<Entity<Inspector>>,
     #[cfg(feature = "profiler")]
@@ -2868,6 +2882,7 @@ impl Window {
             client_inset: None,
             image_cache_stack: Vec::new(),
             captured_hitbox: None,
+            mouse_events_captured: false,
             #[cfg(any(feature = "inspector", debug_assertions))]
             inspector: None,
             #[cfg(feature = "profiler")]
@@ -6632,13 +6647,57 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
 
-        self.next_frame.mouse_listeners.push(Some(Box::new(
-            move |event: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
-                if let Some(event) = event.downcast_ref() {
-                    listener(event, phase, window, cx)
-                }
-            },
-        )));
+        self.next_frame.mouse_listeners.push(Some(MouseListener {
+            event_type: TypeId::of::<Event>(),
+            exclusive: false,
+            listener: Box::new(
+                move |event: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
+                    if let Some(event) = event.downcast_ref() {
+                        listener(event, phase, window, cx)
+                    }
+                },
+            ),
+        }));
+    }
+
+    /// Registers a mouse event listener that hears mouse moves and button
+    /// releases only while the window has captured mouse events (see
+    /// [`Self::capture_mouse_events`]): a drag that has taken the pointer
+    /// keeps following it without the moves reaching the content or its
+    /// hover listeners, or being hit tested.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    pub fn on_captured_mouse_event<Event: MouseEvent>(
+        &mut self,
+        mut listener: impl FnMut(&Event, DispatchPhase, &mut Window, &mut App) + 'static,
+    ) {
+        self.invalidator.debug_assert_paint();
+
+        self.next_frame.mouse_listeners.push(Some(MouseListener {
+            event_type: TypeId::of::<Event>(),
+            exclusive: true,
+            listener: Box::new(
+                move |event: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
+                    if let Some(event) = event.downcast_ref() {
+                        listener(event, phase, window, cx)
+                    }
+                },
+            ),
+        }));
+    }
+
+    /// Captures mouse events for a drag: until released, mouse moves and
+    /// button releases are dispatched only to listeners registered with
+    /// [`Self::on_captured_mouse_event`], and the pointer is not hit tested,
+    /// so content under it sees neither the moves nor hover changes. A
+    /// button press or release ends the capture.
+    pub fn capture_mouse_events(&mut self) {
+        self.mouse_events_captured = true;
+    }
+
+    /// Releases mouse events captured with [`Self::capture_mouse_events`].
+    pub fn release_mouse_events(&mut self) {
+        self.mouse_events_captured = false;
     }
 
     /// Register a key event listener on this node for the next frame. The type of event
@@ -7181,8 +7240,23 @@ impl Window {
     }
 
     fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
-        crate::fast::dependencies::read_pointer(self);
-        self.mouse_hit_test = crate::fast::pointer::hit_test(self, &self.rendered_frame);
+        let event_type = event.type_id();
+        // A press starts something new: any capture left from a drag whose
+        // release was lost ends before it.
+        if event_type == TypeId::of::<MouseDownEvent>() {
+            self.mouse_events_captured = false;
+        }
+        let captured = self.mouse_events_captured
+            && (event_type == TypeId::of::<MouseMoveEvent>()
+                || event_type == TypeId::of::<MouseUpEvent>());
+        if captured {
+            // Nothing under the pointer hears the drag: no hit test, and
+            // only the listeners of the drag see the move.
+            self.mouse_hit_test = HitTest::default();
+        } else {
+            crate::fast::dependencies::read_pointer(self);
+            self.mouse_hit_test = crate::fast::pointer::hit_test(self, &self.rendered_frame);
+        }
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         if self.is_inspector_picking(cx) {
@@ -7198,7 +7272,10 @@ impl Window {
         // special purposes, such as detecting events outside of a given Bounds.
         for listener in &mut mouse_listeners {
             let listener = listener.as_mut().unwrap();
-            listener(event, DispatchPhase::Capture, self, cx);
+            if listener.event_type != event_type || listener.exclusive != captured {
+                continue;
+            }
+            (listener.listener)(event, DispatchPhase::Capture, self, cx);
             if !cx.propagate_event {
                 break;
             }
@@ -7208,7 +7285,10 @@ impl Window {
         if crate::fast::composition::bubble_mouse(self, event, cx) {
             for listener in mouse_listeners.iter_mut().rev() {
                 let listener = listener.as_mut().unwrap();
-                listener(event, DispatchPhase::Bubble, self, cx);
+                if listener.event_type != event_type || listener.exclusive != captured {
+                    continue;
+                }
+                (listener.listener)(event, DispatchPhase::Bubble, self, cx);
                 if !cx.propagate_event {
                     break;
                 }
@@ -7216,6 +7296,9 @@ impl Window {
         }
 
         self.rendered_frame.mouse_listeners = mouse_listeners;
+        if captured && event_type == TypeId::of::<MouseUpEvent>() {
+            self.mouse_events_captured = false;
+        }
 
         if cx.has_active_drag() {
             if event.is::<MouseMoveEvent>() {

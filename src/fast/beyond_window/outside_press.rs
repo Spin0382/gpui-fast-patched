@@ -12,7 +12,7 @@
 //! position and its other listeners — a text field's selection, a
 //! window-level listener — see nothing of it.
 
-use std::mem;
+use std::{any::Any, mem};
 
 use crate::{
     App, DispatchEventResult, DispatchPhase, Modifiers, MouseButton, MouseDownEvent, PlatformInput,
@@ -70,11 +70,14 @@ pub(crate) fn dispatch(
     let hit_test = mem::replace(&mut window.mouse_hit_test, HitTest::default());
     let position = mem::replace(&mut window.mouse_position, press.position);
     let mut listeners = mem::take(&mut window.rendered_frame.mouse_listeners);
-    let event: &dyn std::any::Any = press;
+    let event: &dyn Any = press;
+    let event_type = event.type_id();
     'capture: for range in &ranges {
         for listener in &mut listeners[range.clone()] {
-            if let Some(listener) = listener.as_mut() {
-                listener(event, DispatchPhase::Capture, window, cx);
+            if let Some(listener) = listener.as_mut()
+                && listener.event_type == event_type
+            {
+                (listener.listener)(event, DispatchPhase::Capture, window, cx);
                 if !cx.propagate_event {
                     break 'capture;
                 }
@@ -84,8 +87,10 @@ pub(crate) fn dispatch(
     if cx.propagate_event {
         'bubble: for range in ranges.iter().rev() {
             for listener in listeners[range.clone()].iter_mut().rev() {
-                if let Some(listener) = listener.as_mut() {
-                    listener(event, DispatchPhase::Bubble, window, cx);
+                if let Some(listener) = listener.as_mut()
+                    && listener.event_type == event_type
+                {
+                    (listener.listener)(event, DispatchPhase::Bubble, window, cx);
                     if !cx.propagate_event {
                         break 'bubble;
                     }
